@@ -11,6 +11,35 @@ import {
 } from './index';
 
 describe('modelSpecs helpers', () => {
+  it.each([
+    ['system', 'promptPrefix'],
+    ['promptPrefix', 'system'],
+  ] as const)('resolves a Bedrock %s request against a %s spec default', (userKey, specKey) => {
+    const params = {
+      endpoint: EModelEndpoint.bedrock,
+      modelSpec: {
+        name: 'bedrock',
+        label: 'Bedrock',
+        preset: { endpoint: EModelEndpoint.bedrock, model: 'test', [specKey]: 'Spec instructions' },
+      },
+      parsedBody: { [userKey]: 'Conversation instructions' },
+    };
+
+    const optional = applyModelSpecPreset(params);
+    expect(optional.parsedBody[userKey]).toBe('Conversation instructions');
+    expect(optional.parsedBody).not.toHaveProperty(specKey);
+    expect(optional.appliedPrivateFields.has(specKey)).toBe(false);
+
+    const inherited = applyModelSpecPreset({ ...params, parsedBody: { [userKey]: '' } });
+    expect(inherited.parsedBody[specKey]).toBe('Spec instructions');
+    expect(inherited.appliedPrivateFields.has(specKey)).toBe(true);
+
+    const enforced = applyModelSpecPreset({ ...params, includePresetDefaults: true });
+    expect(enforced.parsedBody[specKey]).toBe('Spec instructions');
+    expect(enforced.parsedBody).not.toHaveProperty(userKey);
+    expect(enforced.appliedPrivateFields.has(specKey)).toBe(true);
+  });
+
   it('should strip private prompt fields from model spec presets', () => {
     const modelSpecs = {
       enforce: false,

@@ -1,4 +1,5 @@
 import {
+  EModelEndpoint,
   parseCompactConvo,
   replaceSpecialVars,
   resolveModelSpecEndpoint,
@@ -10,12 +11,12 @@ import type {
   TModelSpec,
   TSpecsConfig,
   TConversation,
-  EModelEndpoint,
   SpecialVarsUser,
   TModelSpecPreset,
 } from 'librechat-data-provider';
 import type { ContentInspectionConfig } from '~/protection/runtime';
 import type { ProtectionFinding } from '~/protection/types';
+import { getBedrockInstructions } from '~/agents/instructions/bedrock';
 import { extractChatContent } from '~/protection/adapters/chat';
 import { inspectContent } from '~/protection/runtime';
 
@@ -96,7 +97,10 @@ function pickEnforcedModelSpecRequestFields(parsedBody: ModelSpecParsedBody): Mo
 function mergeModelSpecPreset(
   modelSpec: TModelSpec,
   parsedBody: ModelSpecParsedBody,
-  { includePresetDefaults = false }: Pick<ApplyModelSpecPresetParams, 'includePresetDefaults'> = {},
+  {
+    endpoint,
+    includePresetDefaults = false,
+  }: Pick<ApplyModelSpecPresetParams, 'endpoint' | 'includePresetDefaults'> = {},
 ): Pick<ApplyModelSpecPresetResult, 'parsedBody' | 'appliedPrivateFields'> {
   const preset = modelSpec.preset;
   const requestFields = includePresetDefaults
@@ -108,6 +112,8 @@ function mergeModelSpecPreset(
     spec: modelSpec.name,
   } as ModelSpecParsedBody;
   const appliedPrivateFields = new Set<PrivateModelSpecPresetField>();
+  const conversationBedrockInstructions =
+    endpoint === EModelEndpoint.bedrock ? getBedrockInstructions(parsedBody) : undefined;
 
   for (const field of PRIVATE_MODEL_SPEC_PRESET_FIELDS) {
     if (!Object.prototype.hasOwnProperty.call(preset, field)) {
@@ -119,6 +125,13 @@ function mergeModelSpecPreset(
       continue;
     }
 
+    // A Bedrock conversation can specify the same instruction under the other key.
+    if (
+      conversationBedrockInstructions != null &&
+      (field === 'system' || field === 'promptPrefix')
+    ) {
+      continue;
+    }
     if (!hasModelSpecValue(field, parsedBody[field])) {
       (merged as Record<string, unknown>)[field] = preset[field];
       appliedPrivateFields.add(field);
@@ -188,6 +201,7 @@ export function applyModelSpecPreset({
     modelSpec,
     parsedBody,
     {
+      endpoint,
       includePresetDefaults,
     },
   );

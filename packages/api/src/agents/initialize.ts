@@ -10,6 +10,7 @@ import {
   canToolResourceConsume,
   paramEndpoints,
   isAgentsEndpoint,
+  isEphemeralAgentId,
   AgentCapabilities,
   resolveAllowedStatefulCodeEnvironments,
   hasActivePiiFields,
@@ -1699,11 +1700,17 @@ export async function initializeAgent(
     textOnly: agent.text_only,
   });
 
+  const parameters: Record<string, unknown> = {
+    ...agent.model_parameters,
+    ...(isInitialAgent === true ? endpointOption?.model_parameters : undefined),
+  };
+  if (provider === EModelEndpoint.bedrock && isEphemeralAgentId(agent.id)) {
+    // Endpoint options retain both spellings for persistence. The loader consumed the prompt.
+    delete parameters.promptPrefix;
+    delete parameters.system;
+  }
   const inference = resolveAgentInferenceParameters({
-    parameters: {
-      ...agent.model_parameters,
-      ...(isInitialAgent === true ? endpointOption?.model_parameters : undefined),
-    },
+    parameters,
     ...getAgentInferencePolicy(provider, appConfig, customEndpointConfig),
     model: agent.model ?? '',
   });

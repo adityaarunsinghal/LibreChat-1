@@ -14,6 +14,7 @@ import {
 import type {
   AgentModelParameters,
   TEphemeralAgent,
+  TConversation,
   TModelSpec,
   Agent,
 } from 'librechat-data-provider';
@@ -29,13 +30,14 @@ import {
 } from '~/agents/toggles';
 import { requiresEphemeralUserConnection, validateMCPServerConfig } from '~/mcp/utils';
 import { resolveMCPClientCapabilityProfile } from '~/mcp/capabilities';
+import { takeEphemeralInstructions } from './instructions/bedrock';
 import { getLookupConcurrency } from '~/utils/concurrency';
 import { takeAuthorizedPrimaryAgent } from './authorized';
 import { getCustomEndpointConfig } from '~/app/config';
+import { isLegacyBedrockResume } from './hitl/policy';
 import { mapWithConcurrency } from '~/utils/promise';
 
 const { mcp_all, mcp_delimiter } = Constants;
-type ModelParametersWithPromptPrefix = AgentModelParameters & { promptPrefix?: string | null };
 
 export interface LoadAgentDeps {
   /** Resolves the agent without its `versions` history; `version` carries the count. */
@@ -68,17 +70,24 @@ export interface LoadAgentParams {
   spec?: string;
   agent_id: string;
   endpoint: string;
-  model_parameters?: AgentModelParameters & { model?: string };
+  model_parameters?: Partial<AgentModelParameters> &
+    Pick<TConversation, 'promptPrefix' | 'system' | 'modelLabel'>;
 }
 
 /**
  * Load an ephemeral agent based on the request parameters.
  */
 export async function loadEphemeralAgent(
-  { req, spec, endpoint, model_parameters: _m }: Omit<LoadAgentParams, 'agent_id'>,
+  {
+    req,
+    spec,
+    endpoint,
+    model_parameters: settings,
+    legacyBedrockResume = isLegacyBedrockResume(req.body),
+  }: Omit<LoadAgentParams, 'agent_id'> & { legacyBedrockResume?: boolean },
   deps: LoadAgentDeps,
 ): Promise<Agent | null> {
-  const { model, ...model_parameters } = _m ?? ({} as unknown as AgentModelParameters);
+  const { model, ...model_parameters } = settings ?? {};
   const modelSpecs = req.config?.modelSpecs as { list?: TModelSpec[] } | undefined;
   let modelSpec: TModelSpec | null = null;
   if (spec != null && spec !== '') {
@@ -140,11 +149,11 @@ export async function loadEphemeralAgent(
     }
   }
 
-  const requestPromptPrefix = req.body?.promptPrefix;
-  const { promptPrefix: modelPromptPrefix, ...safeModelParameters } =
-    model_parameters as ModelParametersWithPromptPrefix;
-  const instructions =
-    typeof modelPromptPrefix === 'string' ? modelPromptPrefix : requestPromptPrefix;
+  const instructions = takeEphemeralInstructions(model_parameters, {
+    endpoint,
+    fallback: req.body?.promptPrefix,
+    legacyBedrockResume,
+  });
 
   // Get endpoint config for modelDisplayLabel fallback
   const appConfig = req.config;
@@ -159,7 +168,7 @@ export async function loadEphemeralAgent(
   }
 
   const sender = getEphemeralSender({
-    modelLabel: (model_parameters as AgentModelParameters & { modelLabel?: string })?.modelLabel,
+    modelLabel: model_parameters.modelLabel,
     specLabel: modelSpec?.label,
     modelDisplayLabel: (endpointConfig as { modelDisplayLabel?: string } | undefined)
       ?.modelDisplayLabel,
@@ -176,7 +185,7 @@ export async function loadEphemeralAgent(
     id: ephemeralId,
     instructions,
     provider: endpoint,
-    model_parameters: safeModelParameters as AgentModelParameters,
+    model_parameters: model_parameters as AgentModelParameters,
     model,
     tools,
   };

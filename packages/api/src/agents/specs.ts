@@ -16,6 +16,7 @@ import type {
 import type { Response } from 'express';
 import type { ServerRequest } from '~/types';
 import { getCustomEndpointConfig } from '../app/config';
+import { isLegacyBedrockResume } from './hitl/policy';
 import { applyModelSpecPreset } from '../modelSpecs';
 import { collectEdgeAgentIds } from './edges';
 import { loadEphemeralAgent } from './load';
@@ -117,7 +118,10 @@ export async function validateHandoffReferences({
 /** Builds a fresh target from server config; never inherits the primary's toggles or prompt. */
 export async function loadModelSpecHandoff(
   id: string,
-  req: Pick<ServerRequest, 'config'> & { user?: { id?: string; name?: string; role?: string } },
+  req: Pick<ServerRequest, 'config'> & {
+    user?: { id?: string; name?: string; role?: string };
+    body?: object;
+  },
 ): Promise<Agent | null> {
   const spec = getHandoffModelSpec(id, req.config?.modelSpecs?.list);
   if (!spec) return null;
@@ -136,6 +140,7 @@ export async function loadModelSpecHandoff(
       req: { user: req.user, config: req.config, body: {} },
       spec: spec.name,
       endpoint,
+      legacyBedrockResume: isLegacyBedrockResume(req.body),
       model_parameters: parsedBody as Agent['model_parameters'],
     },
     { getAgent: async () => null, getMCPServerTools: async () => null },

@@ -1,4 +1,5 @@
 import { EModelEndpoint, parseEphemeralAgentId } from 'librechat-data-provider';
+import type { Agent } from 'librechat-data-provider';
 import type { LoadAgentDeps } from './load';
 import {
   loadAgent,
@@ -21,6 +22,93 @@ const baseReq = {
   },
   body: {},
 } as unknown as Parameters<typeof loadEphemeralAgent>[0]['req'];
+
+describe('primary Bedrock custom instructions', () => {
+  const system = '  Write for {{current_user}}.\n';
+  const promptPrefix = '  Use the existing prefix.\n';
+  it.each([
+    [{ system }, system],
+    [{ promptPrefix }, promptPrefix],
+    [{ system, promptPrefix }, promptPrefix],
+    [{ system, promptPrefix: ' \n' }, system],
+    [{ system: ' \n' }, undefined],
+    [{ system: '' }, undefined],
+  ] as const)('consumes the effective flat instruction from %j', async (fields, expected) => {
+    const settings = Object.freeze({ model: 'moonshotai.kimi-k2.5', temperature: 0.4, ...fields });
+    const agent = await loadEphemeralAgent(
+      { req: baseReq, endpoint: EModelEndpoint.bedrock, model_parameters: settings },
+      deps,
+    );
+
+    expect(agent?.instructions).toBe(expected);
+    expect(agent?.model_parameters).toEqual({ temperature: 0.4 });
+  });
+
+  it('respects an enforced Bedrock preset with no instructions', async () => {
+    const model = 'moonshotai.kimi-k2.5';
+    const spec = {
+      name: 'locked',
+      label: 'Locked',
+      preset: { endpoint: EModelEndpoint.bedrock, model },
+    };
+    const req = {
+      ...baseReq,
+      config: { ...baseReq.config!, modelSpecs: { enforce: true, list: [spec] } },
+      body: { promptPrefix: 'Unselected request value' },
+    };
+    const agent = await loadEphemeralAgent(
+      { req, spec: spec.name, endpoint: EModelEndpoint.bedrock, model_parameters: { model } },
+      deps,
+    );
+    expect(agent?.instructions).toBeUndefined();
+  });
+
+  it('ignores a system field inside additional model request fields', async () => {
+    const settings = { model: 'moonshotai.kimi-k2.5', additionalModelRequestFields: { system } };
+    const agent = await loadEphemeralAgent(
+      { req: baseReq, endpoint: EModelEndpoint.bedrock, model_parameters: settings },
+      deps,
+    );
+    expect(agent?.instructions).toBeUndefined();
+  });
+
+  it('keeps a custom endpoint on its existing request prefix path', async () => {
+    const agent = await loadEphemeralAgent(
+      {
+        req: { ...baseReq, body: { promptPrefix } },
+        endpoint: 'Custom endpoint',
+        model_parameters: { model: 'model', system },
+      },
+      deps,
+    );
+    expect(agent?.instructions).toBe(promptPrefix);
+    expect(agent?.model_parameters).toEqual({ system });
+  });
+
+  it("keeps a saved Bedrock agent's own instructions and linked prompt", async () => {
+    const saved = {
+      id: 'agent_saved',
+      provider: EModelEndpoint.bedrock,
+      instructions: 'Saved instructions',
+      instructionsPrompt: {
+        source: 'native',
+        groupId: 'linked',
+        selection: { type: 'production' },
+      },
+    } as Agent;
+    const agent = await loadAgent(
+      {
+        req: baseReq,
+        endpoint: EModelEndpoint.agents,
+        agent_id: saved.id,
+        model_parameters: { system },
+      },
+      { ...deps, getAgent: async () => saved },
+    );
+    expect(agent?.instructions).toBe(saved.instructions);
+    expect(agent?.instructionsPrompt).toBe(saved.instructionsPrompt);
+  });
+});
 
 async function idFor(modelParameters: Record<string, unknown>) {
   const agent = await loadEphemeralAgent(

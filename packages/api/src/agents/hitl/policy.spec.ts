@@ -16,6 +16,7 @@ import {
   pickResumeContext,
   applyResumeContext,
   applyResumeRequest,
+  isLegacyBedrockResume,
   applyResumeModelParameters,
   exemptAskUserQuestionFromApproval,
   isToolApprovalPauseCapable,
@@ -992,9 +993,16 @@ describe('pickResumeContext / applyResumeContext', () => {
   it('captures the trusted reasoning snapshot alongside the body fields', () => {
     const base = { key: 'reasoning_effort' as const, hadValue: true, value: 'low' };
     const ctx = pickResumeContext({ endpoint: 'agents' }, base);
-    expect(ctx).toEqual({ endpoint: 'agents', reasoningOverrideBase: base });
+    expect(ctx).toEqual({
+      endpoint: 'agents',
+      reasoningOverrideBase: base,
+      bedrockSystemInstructions: true,
+    });
     expect(ctx.reasoningOverrideBase).not.toBe(base);
-    expect(pickResumeContext({ endpoint: 'agents' }, null)).toEqual({ endpoint: 'agents' });
+    expect(pickResumeContext({ endpoint: 'agents' }, null)).toEqual({
+      endpoint: 'agents',
+      bedrockSystemInstructions: true,
+    });
   });
 
   it('picks only the graph-determining fields (incl. addedConvo + timezone), dropping unrelated keys', () => {
@@ -1020,6 +1028,7 @@ describe('pickResumeContext / applyResumeContext', () => {
       actionId: 'x',
     });
     expect(ctx).toEqual({
+      bedrockSystemInstructions: true,
       endpoint: 'agents',
       agent_id: 'a1',
       model: 'gpt',
@@ -1115,7 +1124,11 @@ describe('pickResumeContext / applyResumeContext', () => {
 
   it('omits absent (undefined) fields but keeps explicit null', () => {
     const ctx = pickResumeContext({ endpoint: 'agents', ephemeralAgent: null });
-    expect(ctx).toEqual({ endpoint: 'agents', ephemeralAgent: null });
+    expect(ctx).toEqual({
+      endpoint: 'agents',
+      ephemeralAgent: null,
+      bedrockSystemInstructions: true,
+    });
     expect('agent_id' in ctx).toBe(false);
   });
 
@@ -1186,6 +1199,53 @@ describe('pickResumeContext / applyResumeContext', () => {
 });
 
 describe('applyResumeRequest', () => {
+  it.each(['  original instructions  ', '', undefined])(
+    'pins the Bedrock prompt from the original request (%p)',
+    (system) => {
+      const original = { endpoint: 'bedrock', model: 'model-1', system };
+      const ctx = {
+        ...pickResumeContext(original),
+        model_parameters: captureResumeModelParameters(original, { system: 'provider value' }),
+      };
+      const req = { body: { system: 'resume value' } as Record<string, unknown> };
+      applyResumeRequest(req, ctx);
+      expect(isLegacyBedrockResume(req.body)).toBe(false);
+      if (system !== undefined) {
+        expect(req.body.system).toBe(system);
+      } else {
+        expect(req.body).not.toHaveProperty('system');
+      }
+      expect(computeAgentRequestFingerprint(req.body)).toBe(
+        computeAgentRequestFingerprint(original),
+      );
+      expect(computeLegacyAgentRequestFingerprint(req.body)).toBe(
+        computeLegacyAgentRequestFingerprint(original),
+      );
+    },
+  );
+
+  it('keeps the effective primary and added prompts when a pre-fix Bedrock turn resumes and pauses again', () => {
+    const addedConvo = { endpoint: 'bedrock', system: 'formerly unused', promptPrefix: 'added' };
+    const original = { endpoint: 'bedrock', model: 'model-1', promptPrefix: 'primary', addedConvo };
+    const ctx = { ...original, model_parameters: { system: 'formerly unused', temperature: 0.8 } };
+    const req = { body: {} as Record<string, unknown> };
+    applyResumeRequest(req, ctx);
+    expect(req.body).toEqual({
+      endpoint: 'bedrock',
+      model: 'model-1',
+      promptPrefix: 'primary',
+      temperature: 0.8,
+      addedConvo: { endpoint: 'bedrock', promptPrefix: 'added' },
+    });
+    expect(ctx.addedConvo).toHaveProperty('system', 'formerly unused');
+    expect(isLegacyBedrockResume(req.body)).toBe(true);
+    expect(pickResumeContext(req.body)).not.toHaveProperty('bedrockSystemInstructions');
+    expect(computeAgentRequestFingerprint(req.body)).toBe(computeAgentRequestFingerprint(original));
+    expect(computeLegacyAgentRequestFingerprint(req.body)).toBe(
+      computeLegacyAgentRequestFingerprint(original),
+    );
+  });
+
   it('restores the body, the reasoning snapshot and the generation params together', () => {
     const reasoningOverrideBase = { key: 'reasoning_effort' as const, hadValue: false };
     const req: {

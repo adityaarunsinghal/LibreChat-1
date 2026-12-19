@@ -6,6 +6,7 @@ import {
   loadModelSpecHandoff,
   validateHandoffReferences,
 } from './specs';
+import { applyResumeRequest } from './hitl/policy';
 
 const spec = {
   name: 'research____1',
@@ -70,6 +71,23 @@ test('loads current server-owned settings without inheriting the primary prompt 
   expect(agent?.tools).toContain('sys__all__sys_mcp_research');
   expect(agent?.tools?.some((tool) => tool.includes('wrong'))).toBe(false);
   expect(req.body.ephemeralAgent?.mcp).toEqual(['wrong']);
+});
+
+test('a Bedrock handoff activates a private system instruction only for new graphs', async () => {
+  const bedrockSpec = {
+    ...spec,
+    preset: { endpoint: 'bedrock', model: 'moonshotai.kimi-k2.5', system: 'Handoff instructions' },
+  } as TModelSpec;
+  const handoffReq = {
+    ...req,
+    body: { ...req.body },
+    config: { ...req.config, modelSpecs: { list: [bedrockSpec] } },
+  };
+  const fresh = await loadModelSpecHandoff(id, handoffReq);
+  expect(fresh?.instructions).toBe(bedrockSpec.preset.system);
+  applyResumeRequest(handoffReq, { endpoint: 'agents' });
+  const resumed = await loadModelSpecHandoff(id, handoffReq);
+  expect(resumed?.instructions).toBeUndefined();
 });
 
 test('resolves localized spec labels to strings for handoff targets and loaded handoff agents', async () => {

@@ -1,6 +1,7 @@
 import { randomUUID, createHash } from 'crypto';
 import {
   Constants,
+  EModelEndpoint,
   openAIBaseSchema,
   googleBaseSchema,
   anthropicBaseSchema,
@@ -571,6 +572,8 @@ export const RESUME_CONTEXT_KEYS = [
 ] as const;
 
 export type ResumeContext = Partial<Record<(typeof RESUME_CONTEXT_KEYS)[number], unknown>> & {
+  /** This graph accepted Bedrock's flat `system` as custom instructions. */
+  bedrockSystemInstructions?: true;
   /** Resolved model params captured at pause (sanitized); replayed by the resume route. */
   model_parameters?: Record<string, unknown>;
   /** Original conversation values hidden from the provider runtime override. */
@@ -796,6 +799,11 @@ export function captureResumeModelParameters(
   resolvedParams: unknown,
 ): Record<string, unknown> | undefined {
   const captured = sanitizeResumeModelParameters(resolvedParams) ?? {};
+  if (body?.endpoint === EModelEndpoint.bedrock) {
+    // A provider option cannot supply a prompt the original request omitted.
+    // The loop below captures the submitted alias, if there was one.
+    delete captured.system;
+  }
   if (body != null && typeof body === 'object') {
     for (const key of RESUME_PARAM_KEYS) {
       if (body[key] !== undefined) {
@@ -817,6 +825,14 @@ export function captureResumeModelParameters(
   return Object.keys(captured).length > 0 ? captured : undefined;
 }
 
+const legacyBedrockResumeBodies = new WeakSet<object>();
+
+/** An already paused graph predating Bedrock's system alias must retain its original prompt,
+ * including when its model spec is reloaded or it pauses a second time. */
+export function isLegacyBedrockResume(body: object | null | undefined): boolean {
+  return body != null && legacyBedrockResumeBodies.has(body);
+}
+
 /** Extract the graph-determining fields from a request body, and the trusted reasoning
  *  snapshot when the request resolved one, for durable replay. */
 export function pickResumeContext(
@@ -827,6 +843,9 @@ export function pickResumeContext(
     reasoningOverrideBase != null ? { reasoningOverrideBase: { ...reasoningOverrideBase } } : {};
   if (body == null) {
     return ctx;
+  }
+  if (!isLegacyBedrockResume(body)) {
+    ctx.bedrockSystemInstructions = true;
   }
   for (const key of RESUME_CONTEXT_KEYS) {
     if (body[key] !== undefined) {
@@ -886,6 +905,31 @@ export function applyResumeRequest(
     req.reasoningOverrideBase = { ...ctx.reasoningOverrideBase };
   }
   applyResumeModelParameters(req.body, ctx?.model_parameters);
+  const body = req.body;
+  if (body == null) {
+    return;
+  }
+  const legacy = ctx?.bedrockSystemInstructions !== true;
+  if (
+    body.endpoint === EModelEndpoint.bedrock &&
+    (legacy || typeof ctx?.model_parameters?.system !== 'string')
+  ) {
+    delete body.system;
+  }
+  if (legacy) {
+    legacyBedrockResumeBodies.add(body);
+    const added = body.addedConvo;
+    if (
+      added != null &&
+      typeof added === 'object' &&
+      'endpoint' in added &&
+      added.endpoint === EModelEndpoint.bedrock &&
+      'system' in added
+    ) {
+      const { system: _system, ...conversation } = added;
+      body.addedConvo = conversation;
+    }
+  }
 }
 
 /** Request-envelope fields that resolved provider params must never replace. */

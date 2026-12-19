@@ -30,9 +30,11 @@ import {
 import { requiresEphemeralUserConnection, validateMCPServerConfig } from '~/mcp/utils';
 import { applyModelSpecPreset, resolveModelSpecForEndpoint } from '~/modelSpecs';
 import { resolveMCPClientCapabilityProfile } from '~/mcp/capabilities';
+import { takeEphemeralInstructions } from './instructions/bedrock';
 import { getLookupConcurrency } from '~/utils/concurrency';
 import { getAgentInferencePolicy } from '~/agents/input';
 import { getCustomEndpointConfig } from '~/app/config';
+import { isLegacyBedrockResume } from './hitl/policy';
 import { getSafeErrorMetadata } from '~/utils/errors';
 import { mapWithConcurrency } from '~/utils/promise';
 import { withoutDisabledCopy } from './load';
@@ -294,11 +296,14 @@ export async function loadAddedAgent(
     agent_id: _agentId,
     chatProjectId: _chatProjectId,
     model: _model,
-    promptPrefix,
     ...model_parameters
   } = parsedBody;
   const agentModel = getAddedModel(model, specResult);
-  const instructions = typeof promptPrefix === 'string' ? promptPrefix : '';
+  const instructions =
+    takeEphemeralInstructions(model_parameters, {
+      endpoint,
+      legacyBedrockResume: isLegacyBedrockResume(req.body),
+    }) ?? '';
 
   const capabilityProfile = resolveMCPClientCapabilityProfile(
     resolveMCPAppsPolicy(appConfig?.mcpSettings?.apps),

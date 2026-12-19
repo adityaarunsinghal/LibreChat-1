@@ -1,4 +1,4 @@
-import { Constants, FileSources } from 'librechat-data-provider';
+import { Constants, FileSources, EModelEndpoint } from 'librechat-data-provider';
 import type { Agent, TConversation, TModelSpec } from 'librechat-data-provider';
 import type { LoadAddedAgentDeps } from '../added';
 import { loadAddedAgent, resolveAddedModel } from '../added';
@@ -73,6 +73,25 @@ const ephemeralPrimary = {
   id: Constants.EPHEMERAL_AGENT_ID as string,
   tools: [],
 } as unknown as Agent;
+
+describe('added Bedrock custom instructions', () => {
+  test.each([ephemeralPrimary, undefined])(
+    'uses the added pane settings on either tool-loading path',
+    async (primaryAgent) => {
+      const instructions = '  Speak in short sentences.\n';
+      const conversation = Object.freeze({
+        endpoint: EModelEndpoint.bedrock,
+        model: 'moonshotai.kimi-k2.5',
+        promptPrefix: ' ',
+        system: instructions,
+        temperature: 0.3,
+      }) as TConversation;
+      const result = await loadAddedAgent({ req: createReq(), conversation, primaryAgent }, deps);
+      expect(result?.instructions).toBe(instructions);
+      expect(result?.model_parameters).toEqual({ temperature: 0.3 });
+    },
+  );
+});
 
 describe('loadAddedAgent model spec preset', () => {
   test.each([

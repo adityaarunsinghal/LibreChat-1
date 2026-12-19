@@ -7635,6 +7635,37 @@ describe('initializeAgent — inference trust boundary', () => {
     jest.clearAllMocks();
   });
 
+  it('keeps primary Bedrock conversation instructions out of the provider options', async () => {
+    const model = 'moonshotai.kimi-k2.5';
+    const { agent, req, res, loadTools, db } = createMocks({ provider: Providers.BEDROCK, model });
+    const settings = Object.freeze({
+      system: 'Panel instructions',
+      promptPrefix: 'Use this prefix',
+      temperature: 0.4,
+    });
+    agent.id = Constants.EPHEMERAL_AGENT_ID;
+    agent.instructions = settings.promptPrefix;
+    mockExtractLibreChatParams.mockImplementation(realUtils.extractLibreChatParams);
+    const result = await initializeAgent(
+      {
+        req,
+        res,
+        agent,
+        loadTools,
+        endpointOption: { endpoint: EModelEndpoint.bedrock, model_parameters: settings },
+        allowedProviders: new Set([Providers.BEDROCK]),
+        isInitialAgent: true,
+      },
+      db,
+    );
+
+    const { getOptions } = mockGetProviderConfig.mock.results[0].value;
+    expect(getOptions).toHaveBeenCalledWith(
+      expect.objectContaining({ model_parameters: { model, temperature: settings.temperature } }),
+    );
+    expect(result.instructions).toBe(settings.promptPrefix);
+  });
+
   it.each([true, false])(
     'projects saved settings and request overrides (initial: %s)',
     async (isInitialAgent) => {
